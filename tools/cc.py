@@ -53,6 +53,10 @@ GCC = os.environ.get("PSX_GCC") or f"{ROOT}/toolchains/gcc-2.7.2-psx/gcc"
 GCC_DIR = os.path.dirname(os.path.realpath(GCC))
 AS = f"{ROOT}/bin/internal/binutils/as"
 MASPSX = f"{ROOT}/third_party/maspsx/maspsx.py"
+#: aspsx-c in place of maspsx and GNU as, when set: 1 for third_party/aspsx-c, else its path.
+ASPSX = os.environ.get("BOF3_ASPSX")
+if ASPSX == "1":
+    ASPSX = f"{ROOT}/third_party/aspsx-c/build/aspsx"
 #: INCLUDE_ASM pulls split assembly in through the assembler, which `gcc -MM` cannot see.
 ASM_INCLUDE = re.compile(r'^\s*\.include "([^"]+/[^"]+\.s)"', re.M)
 #: An assembler include statement in the preprocessed C text; its path may be split across
@@ -202,14 +206,17 @@ def gcc_arguments(plan):
 
 
 def _translate(plan: dict, asm: str) -> str | None:
-    """Return the assembly after maspsx and the placeholder rewrite, or None on failure."""
-    masp = [f"--aspsx-version={plan['version']}"]
-    if plan["div"]:
-        masp.append("--expand-div")
+    """Return the assembly after maspsx (unless aspsx-c assembles it) and the placeholder rewrite,
+    or None on failure."""
     with open(asm, "rb") as fin:
-        text = maspsx(masp, fin.read().decode("utf-8"))
-    if text is None:
-        return None
+        text = fin.read().decode("utf-8")
+    if not ASPSX:
+        masp = [f"--aspsx-version={plan['version']}"]
+        if plan["div"]:
+            masp.append("--expand-div")
+        text = maspsx(masp, text)
+        if text is None:
+            return None
     from psxdecomp.dmpsx import UnknownPlaceholder, rewrite_text
 
     try:
@@ -217,6 +224,17 @@ def _translate(plan: dict, asm: str) -> str | None:
     except UnknownPlaceholder as exc:
         print(f"cc: {plan['source']}: {exc}", file=sys.stderr)
         return None
+
+
+def _aspsx(plan: dict, source: str, output: str) -> int:
+    """Assemble with aspsx-c; GNU as assembles the files with pass-through assembly."""
+    # Without -0 ASPSX expands div and rem with the divide-by-zero and overflow checks.
+    args = [ASPSX, f"--as={plan['version']}", f"--elf-with-gas-passthrough={AS}"]
+    args += ["--large-heap", "-g", "-q", "-G0"]
+    args += [f"--gas-arg={arg}" for arg in plan["as"]]
+    if not plan["div"]:
+        args.append("-0")
+    return run([*args, source, f"-o{output}"]).returncode
 
 
 def _dependencies(plan: dict, gcc_args: list, env: dict, asm: str) -> list[str] | None:
@@ -248,7 +266,11 @@ def compile_one(plan, gcc_args, env, tmp):
     translated = f"{tmp}/masp.s"
     with open(translated, "w", encoding="utf-8") as out:
         out.write(text)
-    if run([AS, *plan["as"], "-o", output, translated]).returncode:
+    if ASPSX:
+        status = _aspsx(plan, translated, output)
+    else:
+        status = run([AS, *plan["as"], "-o", output, translated]).returncode
+    if status:
         return 1, None
     if not plan["depfile"]:
         return 0, None
@@ -284,6 +306,8 @@ def tool_hashes():
         or f"{ROOT}/toolchains/psn00b_toolchain/bin/mipsel-none-elf-as"
     )
     paths = [GCC, f"{GCC_DIR}/cc1", f"{GCC_DIR}/cpp", real_as, MASPSX, __file__]
+    if ASPSX:
+        paths.append(ASPSX)
     paths += sorted(glob.glob(f"{ROOT}/third_party/maspsx/maspsx/*.py"))
     paths += sorted(glob.glob(f"{ROOT}/tools/psxdecomp/*.py"))
     return [file_hash(path) for path in paths if os.path.isfile(path)]

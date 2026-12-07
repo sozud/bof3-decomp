@@ -72,7 +72,7 @@ step() { printf 'setup: %s\n' "$*"; }
 git config merge.symbols.driver 'python3 tools/merge_symbols.py %O %A %B'
 
 # Submodules: a clone made without --recursive has them empty.
-modules="third_party/maspsx"
+modules="third_party/maspsx third_party/aspsx-c"
 [ -n "$payloads" ] && modules="$modules tools/bof3-tools"
 [ -n "$matching" ] && modules="$modules third_party/decomp-permuter third_party/asm-differ third_party/m2c"
 need=
@@ -134,6 +134,16 @@ if [ ! -x "$binutils/bin/mipsel-none-elf-as" ]; then
 	mkdir -p "$binutils"
 	unzip -q -o "$zip" -d "$binutils"
 	chmod +x "$binutils"/bin/*
+fi
+
+# aspsx-c, the optional assembler (BOF3_ASPSX=1); without a C compiler maspsx stays the only one.
+if [ ! -x third_party/aspsx-c/build/aspsx ]; then
+	if command -v cc >/dev/null 2>&1; then
+		step "aspsx-c: building"
+		make -s -C third_party/aspsx-c
+	else
+		step "aspsx-c: no C compiler (cc), skipped"
+	fi
 fi
 
 # PsyQ 3.7 library objects.

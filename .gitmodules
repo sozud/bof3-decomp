@@ -32,3 +32,6 @@
 [submodule "tools/bof3-tools"]
 	path = tools/bof3-tools
 	url = https://github.com/raulcorreia7/bof3-tools.git
+[submodule "third_party/aspsx-c"]
+	path = third_party/aspsx-c
+	url = https://github.com/sozud/aspsx-c.git
